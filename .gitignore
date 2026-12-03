@@ -7,3 +7,4 @@ Thumbs.db
 *.log
 outputs/
 .trae/
+tools/roi_calibrator/*.bak

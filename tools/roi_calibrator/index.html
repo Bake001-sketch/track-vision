@@ -1,0 +1,728 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>轨道 ROI 标定工具</title>
+<style>
+  :root { color-scheme: dark; --bg:#0f1115; --panel:#161a21; --line:#2a3140; --text:#e8eaed; --muted:#9aa4b2; --accent:#4da3ff; --ok:#6fbf8f; --warn:#ffd34d; --err:#ff6b6b; }
+  * { box-sizing: border-box; }
+  html, body { margin:0; height:100%; }
+  body { background:var(--bg); color:var(--text); font-family:"Segoe UI", system-ui, -apple-system, "Microsoft YaHei", sans-serif; overflow:hidden; }
+  header { height:58px; display:flex; align-items:center; justify-content:space-between; gap:16px; padding:0 18px; border-bottom:1px solid var(--line); background:#12151b; }
+  header h1 { font-size:15px; font-weight:600; margin:0; letter-spacing:.3px; }
+  header .sub { color:var(--muted); font-size:12px; display:flex; align-items:center; gap:8px; }
+  .mode { display:inline-block; padding:2px 8px; border-radius:999px; background:#253044; color:#9fb3c8; font-size:11px; }
+  .mode.online { background:#153a2a; color:var(--ok); }
+  .mode.offline { background:#3a2a15; color:var(--warn); }
+  .mode.error { background:#3a1a1a; color:var(--err); }
+  .main { display:flex; height:calc(100% - 58px); }
+  .stage { flex:1; min-width:0; overflow:auto; background:radial-gradient(circle at 50% 40%, #141922, #090b0e 70%); }
+  .canvas-wrap { min-width:100%; min-height:100%; padding:14px; display:flex; }
+  canvas { display:block; margin:auto; background:#000; box-shadow:0 0 0 1px var(--line), 0 12px 40px rgba(0,0,0,.5); cursor:crosshair; touch-action:none; }
+  .panel { width:350px; flex:none; border-left:1px solid var(--line); background:var(--panel); padding:14px; overflow:auto; }
+  .tabs { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:10px; }
+  .tabs button { background:#202632; color:var(--text); border:1px solid var(--line); border-radius:6px; padding:6px 10px; font-size:13px; cursor:pointer; }
+  .tabs button.active { background:var(--accent); border-color:var(--accent); color:#06101d; font-weight:700; }
+  .zoom-row { display:flex; align-items:center; gap:6px; margin-bottom:12px; }
+  .zoom-row button { background:#202632; color:var(--text); border:1px solid var(--line); border-radius:6px; padding:4px 9px; font-size:12px; cursor:pointer; }
+  .zoom-row button:hover { border-color:#4a5568; }
+  .zoom-row #zoomLabel { min-width:52px; text-align:center; color:var(--muted); font-size:12px; font-variant-numeric:tabular-nums; }
+  .group-title { display:flex; align-items:baseline; justify-content:space-between; margin-bottom:8px; }
+  .group-title b { font-size:14px; }
+  .group-title span { color:var(--muted); font-size:12px; }
+  .hint { color:var(--muted); font-size:12px; line-height:1.6; margin:0 0 12px; }
+  .rows { display:grid; gap:6px; margin-bottom:12px; }
+  .row { display:flex; align-items:center; gap:8px; font-size:12.5px; font-variant-numeric:tabular-nums; }
+  .dot { width:10px; height:10px; border-radius:50%; flex:none; }
+  .row .val { color:var(--muted); }
+  .str { background:#0e1218; border:1px solid var(--line); border-radius:6px; padding:8px; font-family:Consolas, monospace; font-size:11.5px; color:#b9d4ff; word-break:break-all; margin-bottom:12px; }
+  .btns { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-bottom:10px; }
+  .btns button, .io button { background:#232a36; color:var(--text); border:1px solid var(--line); border-radius:6px; padding:8px 10px; font-size:12.5px; cursor:pointer; }
+  .btns button:hover, .io button:hover { border-color:#4a5568; }
+  .btns button.primary { background:var(--accent); border-color:var(--accent); color:#06101d; font-weight:700; }
+  .btns button.wide { grid-column:1 / -1; }
+  label.chk { display:flex; align-items:center; gap:8px; font-size:12.5px; color:var(--muted); margin-bottom:10px; cursor:pointer; }
+  .io { border-top:1px solid var(--line); padding-top:12px; margin-top:4px; }
+  .io summary { cursor:pointer; font-size:12.5px; color:var(--muted); margin-bottom:8px; }
+  .io textarea { width:100%; height:150px; resize:vertical; background:#0e1218; color:#b9d4ff; border:1px solid var(--line); border-radius:6px; padding:8px; font-family:Consolas, monospace; font-size:11px; margin-bottom:8px; }
+  .io .io-btns { display:flex; flex-wrap:wrap; gap:8px; }
+  .status { color:var(--muted); font-size:12px; min-height:16px; margin:2px 0 10px; line-height:1.5; }
+  .status.ok { color:var(--ok); }
+  .status.warn { color:var(--warn); }
+  .status.err { color:var(--err); }
+  @media (max-width: 900px) {
+    body { overflow:auto; }
+    .main { flex-direction:column; height:auto; }
+    .stage { height:60vh; }
+    .panel { width:auto; border-left:0; border-top:1px solid var(--line); }
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>轨道 ROI 标定工具</h1>
+  <div class="sub"><span id="mode" class="mode">连接中…</span><span>拖动 4 个角点；改动自动保存到项目</span></div>
+</header>
+
+<div class="main">
+  <div class="stage" id="stage"><div class="canvas-wrap"><canvas id="cv"></canvas></div></div>
+
+  <aside class="panel">
+    <div class="tabs" id="tabs"></div>
+
+    <div class="zoom-row">
+      <button id="zoomOut" title="缩小">−</button>
+      <span id="zoomLabel">100%</span>
+      <button id="zoomIn" title="放大">+</button>
+      <button id="zoomFit" title="适应窗口 (F)">适应</button>
+      <button id="zoom100" title="原始像素">1:1</button>
+    </div>
+
+    <div class="group-title"><b id="gTitle">G1</b><span id="gRef"></span></div>
+    <p class="hint">
+      P1 左下、P2 右下、P3 右上、P4 左上。拖动圆点调整；滚轮缩放，按住中键平移；
+      选中后可用方向键微调（Shift 加速）。红色区域就是检测 ROI。
+    </p>
+
+    <div class="rows" id="rows"></div>
+    <div class="str" id="str"></div>
+
+    <label class="chk"><input type="checkbox" id="grid"> 显示坐标网格（0.05）</label>
+    <label class="chk"><input type="checkbox" id="autoSave" checked> 改动自动保存到项目</label>
+
+    <div class="btns">
+      <button id="saveProject" class="primary wide">保存到项目</button>
+      <button id="loadProject">从项目加载</button>
+      <button id="undo">撤销</button>
+      <button id="resetOne">重置本组</button>
+      <button id="resetAll">全部重置</button>
+      <button id="fullFrame" class="wide">扩到整幅画面</button>
+    </div>
+
+    <div class="status" id="status"></div>
+
+    <details class="io">
+      <summary>备份 / 分享 JSON（可选）</summary>
+      <textarea id="importText" placeholder="把 roi_per_group.json 的内容粘贴到这里"></textarea>
+      <div class="io-btns">
+        <button id="copyJson">复制 JSON</button>
+        <button id="downloadJson">下载 JSON</button>
+        <button id="importBtn">导入 JSON</button>
+        <button id="clearLocal">清除浏览器缓存</button>
+      </div>
+    </details>
+  </aside>
+</div>
+
+<script>
+(function () {
+  "use strict";
+
+  var GROUPS = {
+    "1": { name: "G1", image: "images/g1.jpg", ref: "图像1-1.jfif", def: [[0.155,0.970],[0.815,0.970],[0.565,0.160],[0.490,0.160]] },
+    "2": { name: "G2", image: "images/g2.jpg", ref: "2-1.jfif",   def: [[0.150,0.970],[0.850,0.970],[0.575,0.160],[0.455,0.160]] },
+    "3": { name: "G3", image: "images/g3.jpg", ref: "3-1.jfif",   def: [[0.160,0.970],[0.830,0.970],[0.560,0.160],[0.490,0.160]] },
+    "4": { name: "G4", image: "images/g4.jpg", ref: "4-1.jfif",   def: [[0.165,0.970],[0.825,0.970],[0.560,0.160],[0.440,0.160]] },
+    "5": { name: "G5", image: "images/g5.jpg", ref: "5-1.jfif",   def: [[0.160,0.970],[0.830,0.970],[0.560,0.160],[0.440,0.160]] },
+    "6": { name: "G6", image: "images/g6.jpg", ref: "6-1.jfif",   def: [[0.170,0.970],[0.820,0.970],[0.570,0.160],[0.450,0.160]] },
+    "7": { name: "G7", image: "images/g7.jpg", ref: "7-1.jfif",   def: [[0.330,0.960],[0.750,0.960],[0.620,0.420],[0.480,0.420]] }
+  };
+  var COLORS = ["#4da3ff", "#39d98a", "#ffd34d", "#ff6fcf"];
+  var KEYS = Object.keys(GROUPS);
+  var STORE_KEY = "rail_roi_calibrator_v1";
+  var AUTOSAVE_KEY = "rail_roi_autosave_v1";
+
+  var cv = document.getElementById("cv");
+  var ctx = cv.getContext("2d");
+  var stageEl = document.getElementById("stage");
+  var tabsEl = document.getElementById("tabs");
+  var rowsEl = document.getElementById("rows");
+  var strEl = document.getElementById("str");
+  var statusEl = document.getElementById("status");
+  var gridEl = document.getElementById("grid");
+  var autoSaveEl = document.getElementById("autoSave");
+  var gTitle = document.getElementById("gTitle");
+  var gRef = document.getElementById("gRef");
+  var zoomLabel = document.getElementById("zoomLabel");
+  var modeEl = document.getElementById("mode");
+
+  var current = "1";
+  var state = loadState();
+  var images = {};
+  var dragIndex = -1;
+  var selected = -1;
+  var zoom = 1;
+  var isFit = true;
+  var serverMode = false;
+  var saveTimer = null;
+  var dirty = false;
+  var history = [];
+
+  function cloneDefaults() {
+    var s = {};
+    KEYS.forEach(function (g) { s[g] = GROUPS[g].def.map(function (p) { return [p[0], p[1]]; }); });
+    return s;
+  }
+
+  function loadState() {
+    try {
+      var raw = localStorage.getItem(STORE_KEY);
+      if (!raw) return cloneDefaults();
+      var obj = JSON.parse(raw);
+      var s = cloneDefaults();
+      KEYS.forEach(function (g) {
+        if (obj[g] && obj[g].length === 4) s[g] = obj[g].map(function (p) { return [+p[0], +p[1]]; });
+      });
+      return s;
+    } catch (e) { return cloneDefaults(); }
+  }
+
+  function saveState() {
+    try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); } catch (e) {}
+  }
+
+  function setStatus(msg, kind) {
+    statusEl.textContent = msg || "";
+    statusEl.className = "status" + (kind ? " " + kind : "");
+  }
+
+  function setMode(text, kind) {
+    modeEl.textContent = text;
+    modeEl.className = "mode" + (kind ? " " + kind : "");
+  }
+
+  function timeStr(d) {
+    try { return d.toLocaleTimeString("zh-CN", { hour12: false }); }
+    catch (e) { return ""; }
+  }
+
+  function loadImage(g, cb) {
+    if (images[g] && images[g].complete && images[g].naturalWidth) { cb(images[g]); return; }
+    var im = images[g] || new Image();
+    im.onload = function () { cb(im); };
+    im.onerror = function () { setStatus("图片加载失败: " + GROUPS[g].image, "err"); };
+    im.src = GROUPS[g].image;
+    images[g] = im;
+  }
+
+  function applyZoom(z, clientX, clientY) {
+    var im = images[current];
+    if (!im || !im.naturalWidth) return;
+    var old = cv.getBoundingClientRect();
+    var ax = clientX != null ? (clientX - old.left) / Math.max(1, old.width) : 0.5;
+    var ay = clientY != null ? (clientY - old.top) / Math.max(1, old.height) : 0.5;
+    zoom = Math.max(0.2, Math.min(8, z));
+    cv.style.width = (im.naturalWidth * zoom) + "px";
+    cv.style.height = (im.naturalHeight * zoom) + "px";
+    zoomLabel.textContent = Math.round(zoom * 100) + "%";
+    if (clientX != null) {
+      var nr = cv.getBoundingClientRect();
+      stageEl.scrollLeft += (nr.left + ax * nr.width) - clientX;
+      stageEl.scrollTop += (nr.top + ay * nr.height) - clientY;
+    }
+  }
+
+  function fitZoom() {
+    var im = images[current];
+    if (!im || !im.naturalWidth) return;
+    var pad = 28;
+    var z = Math.min(
+      (stageEl.clientWidth - pad) / im.naturalWidth,
+      (stageEl.clientHeight - pad) / im.naturalHeight
+    );
+    applyZoom(Math.max(0.2, Math.min(8, z)));
+    isFit = true;
+    draw();
+  }
+
+  function zoomAtCenter(z) {
+    var r = stageEl.getBoundingClientRect();
+    applyZoom(z, r.left + r.width / 2, r.top + r.height / 2);
+    isFit = false;
+    draw();
+  }
+
+  function draw() {
+    var im = images[current];
+    if (!im || !im.naturalWidth) return;
+    var W = im.naturalWidth, H = im.naturalHeight;
+    cv.width = W; cv.height = H;
+    ctx.clearRect(0, 0, W, H);
+    ctx.drawImage(im, 0, 0, W, H);
+
+    if (gridEl.checked) drawGrid(W, H);
+
+    var inv = 1 / zoom;
+    var pts = state[current].map(function (p) { return [p[0] * W, p[1] * H]; });
+    ctx.beginPath();
+    ctx.moveTo(pts[0][0], pts[0][1]);
+    for (var i = 1; i < 4; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+    ctx.closePath();
+    ctx.fillStyle = "rgba(255, 45, 85, 0.13)";
+    ctx.fill();
+    ctx.strokeStyle = "#ff2d55";
+    ctx.lineWidth = Math.max(1.2, 3 * inv);
+    ctx.stroke();
+
+    var font = Math.max(6, 14 * inv);
+    var radius = Math.max(3, 7 * inv);
+    ctx.font = "600 " + font + "px Consolas, monospace";
+    ctx.textBaseline = "middle";
+    ctx.textAlign = "left";
+    for (var j = 0; j < 4; j++) {
+      var x = pts[j][0], y = pts[j][1];
+      ctx.beginPath();
+      ctx.arc(x, y, radius, 0, Math.PI * 2);
+      ctx.fillStyle = COLORS[j];
+      ctx.fill();
+      ctx.strokeStyle = "#08111c";
+      ctx.lineWidth = Math.max(1, 2 * inv);
+      ctx.stroke();
+
+      var label = "P" + (j + 1) + " (" + state[current][j][0].toFixed(3) + ", " + state[current][j][1].toFixed(3) + ")";
+      var tw = ctx.measureText(label).width;
+      var right = (j === 0 || j === 2);
+      var below = (j === 2 || j === 3);
+      var pad = Math.max(7, font * 0.7);
+      var lx = right ? x + pad : x - pad - tw;
+      var ly = below ? y + pad + font * 0.6 : y - pad - font * 0.6;
+      lx = Math.min(Math.max(6, lx), W - tw - 6);
+      ly = Math.min(Math.max(font, ly), H - font * 0.8);
+      ctx.fillStyle = "rgba(0,0,0,.72)";
+      ctx.fillRect(lx - 5, ly - font * 0.72, tw + 10, font * 1.45);
+      ctx.fillStyle = COLORS[j];
+      ctx.fillText(label, lx, ly);
+    }
+  }
+
+  function drawGrid(W, H) {
+    var inv = 1 / zoom;
+    ctx.lineWidth = Math.max(0.6, 1 * inv);
+    ctx.font = Math.max(5, 11 * inv) + "px Consolas, monospace";
+    ctx.textBaseline = "top";
+    for (var i = 1; i < 20; i++) {
+      var x = i * 0.05 * W;
+      ctx.strokeStyle = i % 2 === 0 ? "rgba(120,255,170,.35)" : "rgba(120,255,170,.16)";
+      ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke();
+      if (i % 2 === 0) { ctx.fillStyle = "rgba(160,255,195,.8)"; ctx.fillText((i * 0.05).toFixed(1), x + 3, 4); }
+    }
+    for (var k = 1; k < 20; k++) {
+      var y = k * 0.05 * H;
+      ctx.strokeStyle = k % 2 === 0 ? "rgba(120,255,170,.35)" : "rgba(120,255,170,.16)";
+      ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke();
+      if (k % 2 === 0) { ctx.fillStyle = "rgba(160,255,195,.8)"; ctx.fillText((k * 0.05).toFixed(1), 4, y + 2); }
+    }
+  }
+
+  function updateReadout() {
+    var im = images[current];
+    var W = im && im.naturalWidth ? im.naturalWidth : 0;
+    var H = im && im.naturalHeight ? im.naturalHeight : 0;
+    gTitle.textContent = GROUPS[current].name;
+    gRef.textContent = "参考帧 " + GROUPS[current].ref;
+    rowsEl.innerHTML = "";
+    var parts = [];
+    for (var i = 0; i < 4; i++) {
+      var p = state[current][i];
+      var px = W ? Math.round(p[0] * W) : "-";
+      var py = H ? Math.round(p[1] * H) : "-";
+      var row = document.createElement("div");
+      row.className = "row";
+      row.innerHTML = '<span class="dot" style="background:' + COLORS[i] + '"></span>' +
+                      '<b>P' + (i + 1) + '</b><span class="val">相对 (x, y) = (' + p[0].toFixed(4) + ', ' + p[1].toFixed(4) + ')' +
+                      ' · 像素 (' + px + ', ' + py + ')</span>';
+      rowsEl.appendChild(row);
+      parts.push(p[0].toFixed(6) + "," + p[1].toFixed(6));
+    }
+    strEl.textContent = parts.join(",");
+    var active = tabsEl.querySelector("button.active");
+    if (active) active.classList.remove("active");
+    var btn = tabsEl.querySelector('button[data-g="' + current + '"]');
+    if (btn) btn.classList.add("active");
+  }
+
+  function switchGroup(g) {
+    current = g;
+    dragIndex = -1;
+    selected = -1;
+    loadImage(g, function () { fitZoom(); updateReadout(); });
+    updateReadout();
+  }
+
+  function buildTabs() {
+    KEYS.forEach(function (g) {
+      var b = document.createElement("button");
+      b.textContent = GROUPS[g].name;
+      b.dataset.g = g;
+      b.addEventListener("click", function () { switchGroup(g); });
+      tabsEl.appendChild(b);
+    });
+  }
+
+  function toCanvas(e) {
+    var r = cv.getBoundingClientRect();
+    return [ (e.clientX - r.left) * cv.width / r.width, (e.clientY - r.top) * cv.height / r.height, cv.width / r.width ];
+  }
+
+  var panning = false, panX = 0, panY = 0, panLeft = 0, panTop = 0;
+
+  cv.addEventListener("pointerdown", function (e) {
+    if (e.button === 1) {
+      panning = true;
+      panX = e.clientX; panY = e.clientY;
+      panLeft = stageEl.scrollLeft; panTop = stageEl.scrollTop;
+      try { cv.setPointerCapture(e.pointerId); } catch (err) {}
+      e.preventDefault();
+      return;
+    }
+    var p = toCanvas(e);
+    var pts = state[current];
+    var threshold = Math.max(3, 14 * p[2]);
+    var best = -1, bestD = Infinity;
+    for (var i = 0; i < 4; i++) {
+      var dx = pts[i][0] * cv.width - p[0];
+      var dy = pts[i][1] * cv.height - p[1];
+      var d = Math.hypot(dx, dy);
+      if (d < bestD) { bestD = d; best = i; }
+    }
+    if (bestD <= threshold) {
+      pushHistory();
+      dragIndex = best;
+      selected = best;
+      try { cv.setPointerCapture(e.pointerId); } catch (err) {}
+      e.preventDefault();
+      draw();
+    } else {
+      selected = -1;
+      draw();
+    }
+  });
+
+  cv.addEventListener("pointermove", function (e) {
+    if (panning) {
+      stageEl.scrollLeft = panLeft - (e.clientX - panX);
+      stageEl.scrollTop = panTop - (e.clientY - panY);
+      return;
+    }
+    if (dragIndex < 0) return;
+    var p = toCanvas(e);
+    var x = Math.min(0.999, Math.max(0.001, p[0] / cv.width));
+    var y = Math.min(0.999, Math.max(0.001, p[1] / cv.height));
+    state[current][dragIndex] = [x, y];
+    dirty = true;
+    draw(); updateReadout(); saveState();
+  });
+
+  function endDrag(e) {
+    if (panning) {
+      panning = false;
+      try { cv.releasePointerCapture(e.pointerId); } catch (err) {}
+      return;
+    }
+    if (dragIndex >= 0) {
+      dragIndex = -1;
+      try { cv.releasePointerCapture(e.pointerId); } catch (err) {}
+      scheduleSave();
+    }
+  }
+  cv.addEventListener("pointerup", endDrag);
+  cv.addEventListener("pointercancel", endDrag);
+
+  function snapshot() { return JSON.stringify(state); }
+
+  function pushHistory() {
+    history.push(snapshot());
+    if (history.length > 50) history.shift();
+  }
+
+  function undo() {
+    if (!history.length) { setStatus("没有可撤销的操作", "warn"); return; }
+    state = JSON.parse(history.pop());
+    dirty = true;
+    saveState();
+    draw(); updateReadout(); scheduleSave();
+    setStatus("已撤销", "ok");
+  }
+
+  window.addEventListener("keydown", function (e) {
+    var tag = e.target && e.target.tagName ? e.target.tagName : "";
+    if (/^(INPUT|TEXTAREA|SELECT)$/.test(tag)) return;
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
+      e.preventDefault(); undo(); return;
+    }
+    if (!e.ctrlKey && !e.metaKey && !e.altKey && /^[1-7]$/.test(e.key)) {
+      switchGroup(e.key); e.preventDefault(); return;
+    }
+    if (!e.ctrlKey && !e.metaKey && !e.altKey && e.key.toLowerCase() === "f") {
+      fitZoom(); e.preventDefault(); return;
+    }
+    if (selected < 0) return;
+    var map = { ArrowLeft:[-1,0], ArrowRight:[1,0], ArrowUp:[0,-1], ArrowDown:[0,1] };
+    if (!map[e.key]) return;
+    var step = e.shiftKey ? 10 : 1;
+    var im = images[current];
+    if (!im || !im.naturalWidth) return;
+    pushHistory();
+    var dx = map[e.key][0] * step / im.naturalWidth;
+    var dy = map[e.key][1] * step / im.naturalHeight;
+    var p = state[current][selected];
+    p[0] = Math.min(0.999, Math.max(0.001, p[0] + dx));
+    p[1] = Math.min(0.999, Math.max(0.001, p[1] + dy));
+    dirty = true;
+    draw(); updateReadout(); scheduleSave();
+    e.preventDefault();
+  });
+
+  function buildExport() {
+    var roi_map = {}, groups = {};
+    KEYS.forEach(function (g) {
+      var pts = state[g];
+      var s = pts.map(function (p) { return p[0].toFixed(6) + "," + p[1].toFixed(6); }).join(",");
+      roi_map[g] = s;
+      var im = images[g];
+      var W = im && im.naturalWidth ? im.naturalWidth : 0;
+      var H = im && im.naturalHeight ? im.naturalHeight : 0;
+      groups[g] = {
+        image: GROUPS[g].image,
+        ref: GROUPS[g].ref,
+        roi: s,
+        points: pts.map(function (p) { return [+p[0].toFixed(6), +p[1].toFixed(6)]; }),
+        points_px: W ? pts.map(function (p) { return [Math.round(p[0] * W), Math.round(p[1] * H)]; }) : [],
+        image_size: W ? [W, H] : []
+      };
+    });
+    return { tool: "roi_calibrator", version: 1, generated_at: new Date().toISOString(), roi_map: roi_map, groups: groups };
+  }
+
+  function exportText() { return JSON.stringify(buildExport(), null, 2); }
+
+  function applyExport(obj) {
+    var map = {};
+    if (obj && obj.roi_map) {
+      map = obj.roi_map;
+    } else if (obj && obj.groups) {
+      Object.keys(obj.groups).forEach(function (g) {
+        if (obj.groups[g] && obj.groups[g].roi) map[g] = obj.groups[g].roi;
+      });
+    } else if (obj) {
+      Object.keys(obj).forEach(function (g) {
+        if (typeof obj[g] === "string") map[g] = obj[g];
+        else if (obj[g] && obj[g].roi) map[g] = obj[g].roi;
+      });
+    }
+    var count = 0;
+    Object.keys(map).forEach(function (g) {
+      if (!GROUPS[g]) return;
+      var vals = String(map[g]).split(",").map(Number);
+      if (vals.length !== 8 || vals.some(isNaN)) return;
+      state[g] = [
+        [vals[0], vals[1]],
+        [vals[2], vals[3]],
+        [vals[4], vals[5]],
+        [vals[6], vals[7]]
+      ];
+      count++;
+    });
+    if (count) { saveState(); draw(); updateReadout(); }
+    return count;
+  }
+
+  function loadFromProject(manual) {
+    if (manual) setStatus("正在从项目加载…");
+    return fetch("/api/roi", { cache: "no-store" }).then(function (r) {
+      if (r.status === 404) return null;
+      if (!r.ok) throw new Error("HTTP " + r.status);
+      return r.json();
+    }).then(function (obj) {
+      if (!obj) {
+        if (manual) setStatus("项目里还没有 roi_per_group.json，保存一次即可创建", "warn");
+        return false;
+      }
+      var n = applyExport(obj);
+      history = [];
+      if (manual) setStatus("已从项目加载 " + n + " 组 ROI", "ok");
+      return true;
+    }).catch(function (e) {
+      if (manual) setStatus("从项目加载失败: " + e.message, "err");
+      throw e;
+    });
+  }
+
+  function saveToProject(manual) {
+    if (!serverMode) {
+      if (manual) setStatus("当前离线模式，无法写入项目；请运行 start.bat 启动工具", "err");
+      return;
+    }
+    if (!manual && !autoSaveEl.checked) return;
+    saveState();
+    setStatus(manual ? "保存中…" : "自动保存中…");
+    fetch("/api/roi", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: exportText()
+    }).then(function (r) {
+      return r.json().then(function (j) {
+        if (!r.ok) throw new Error(j.error || ("HTTP " + r.status));
+        return j;
+      });
+    }).then(function (j) {
+      dirty = false;
+      var t = j.saved_at ? new Date(j.saved_at) : new Date();
+      setStatus("已保存到项目 · " + timeStr(t), "ok");
+    }).catch(function (e) {
+      setStatus("保存失败: " + e.message + "（改动仍在浏览器里）", "err");
+    });
+  }
+
+  function scheduleSave() {
+    saveState();
+    dirty = true;
+    if (!serverMode) return;
+    if (!autoSaveEl.checked) {
+      setStatus("有未保存改动；点“保存到项目”写入", "warn");
+      return;
+    }
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(function () { saveToProject(false); }, 700);
+  }
+
+  function initPersistence() {
+    fetch("/api/health", { cache: "no-store" }).then(function (r) {
+      if (!r.ok) throw new Error("HTTP " + r.status);
+      return r.json();
+    }).then(function () {
+      serverMode = true;
+      setMode("项目模式", "online");
+      return loadFromProject(false).then(function (loaded) {
+        if (loaded) setStatus("已从项目加载 ROI", "ok");
+        else setStatus("已连接项目；首次保存会创建 roi_per_group.json", "ok");
+      }).catch(function (e) {
+        setStatus("项目文件读取失败: " + e.message, "err");
+      });
+    }).catch(function () {
+      serverMode = false;
+      setMode("离线模式", "offline");
+      setStatus("离线模式：改动只保存在浏览器；运行 start.bat 可自动保存到项目", "warn");
+    });
+  }
+
+  document.getElementById("saveProject").addEventListener("click", function () { saveToProject(true); });
+  document.getElementById("loadProject").addEventListener("click", function () { loadFromProject(true).catch(function () {}); });
+  document.getElementById("undo").addEventListener("click", undo);
+
+  document.getElementById("resetOne").addEventListener("click", function () {
+    if (!confirm("把 " + GROUPS[current].name + " 重置为默认 ROI？")) return;
+    pushHistory();
+    state[current] = GROUPS[current].def.map(function (p) { return [p[0], p[1]]; });
+    dirty = true;
+    draw(); updateReadout(); scheduleSave();
+    setStatus("已重置 " + GROUPS[current].name, "ok");
+  });
+
+  document.getElementById("resetAll").addEventListener("click", function () {
+    if (!confirm("把所有组重置为默认 ROI？")) return;
+    pushHistory();
+    state = cloneDefaults();
+    dirty = true;
+    draw(); updateReadout(); scheduleSave();
+    setStatus("已全部重置", "ok");
+  });
+
+  document.getElementById("fullFrame").addEventListener("click", function () {
+    pushHistory();
+    state[current] = [[0.01,0.99],[0.99,0.99],[0.99,0.01],[0.01,0.01]];
+    dirty = true;
+    draw(); updateReadout(); scheduleSave();
+    setStatus("已扩到整幅画面，请再手动收边", "ok");
+  });
+
+  document.getElementById("copyJson").addEventListener("click", function () {
+    var txt = exportText();
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(txt).then(function () { setStatus("JSON 已复制到剪贴板", "ok"); },
+                                               function () { fallbackCopy(txt); });
+    } else { fallbackCopy(txt); }
+  });
+
+  function fallbackCopy(txt) {
+    var ta = document.getElementById("importText");
+    ta.value = txt; ta.focus(); ta.select();
+    try { document.execCommand("copy"); setStatus("JSON 已复制到剪贴板", "ok"); }
+    catch (e) { setStatus("复制失败，请从下方文本框手动复制", "err"); }
+  }
+
+  document.getElementById("downloadJson").addEventListener("click", function () {
+    var blob = new Blob([exportText()], { type: "application/json" });
+    var a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = "roi_per_group.json";
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(function () { URL.revokeObjectURL(a.href); }, 2000);
+    setStatus("已下载 roi_per_group.json", "ok");
+  });
+
+  document.getElementById("importBtn").addEventListener("click", function () {
+    var txt = document.getElementById("importText").value.trim();
+    if (!txt) { setStatus("请先粘贴 JSON", "warn"); return; }
+    try {
+      var obj = JSON.parse(txt);
+      pushHistory();
+      var count = applyExport(obj);
+      if (!count) { setStatus("没有可导入的 ROI", "warn"); return; }
+      scheduleSave();
+      setStatus("已导入 " + count + " 组", "ok");
+    } catch (e) { setStatus("JSON 解析失败: " + e.message, "err"); }
+  });
+
+  document.getElementById("clearLocal").addEventListener("click", function () {
+    localStorage.removeItem(STORE_KEY);
+    state = cloneDefaults();
+    saveState();
+    draw(); updateReadout();
+    setStatus("已清除浏览器缓存；项目文件未变，点“从项目加载”可恢复", "warn");
+  });
+
+  document.getElementById("zoomIn").addEventListener("click", function () { zoomAtCenter(zoom * 1.25); });
+  document.getElementById("zoomOut").addEventListener("click", function () { zoomAtCenter(zoom / 1.25); });
+  document.getElementById("zoomFit").addEventListener("click", fitZoom);
+  document.getElementById("zoom100").addEventListener("click", function () { zoomAtCenter(1); });
+
+  stageEl.addEventListener("wheel", function (e) {
+    var im = images[current];
+    if (!im || !im.naturalWidth) return;
+    e.preventDefault();
+    var factor = e.deltaY < 0 ? 1.12 : 1 / 1.12;
+    applyZoom(zoom * factor, e.clientX, e.clientY);
+    isFit = false;
+    draw();
+  }, { passive: false });
+
+  window.addEventListener("resize", function () { if (isFit) fitZoom(); });
+
+  window.addEventListener("beforeunload", function (e) {
+    if (dirty && !autoSaveEl.checked) {
+      e.preventDefault();
+      e.returnValue = "";
+    }
+  });
+
+  gridEl.addEventListener("change", draw);
+
+  try { autoSaveEl.checked = localStorage.getItem(AUTOSAVE_KEY) !== "0"; } catch (e) {}
+
+  autoSaveEl.addEventListener("change", function () {
+    try { localStorage.setItem(AUTOSAVE_KEY, autoSaveEl.checked ? "1" : "0"); } catch (e) {}
+    if (autoSaveEl.checked) scheduleSave();
+    setStatus(autoSaveEl.checked ? "已开启自动保存" : "已关闭自动保存；请手动点“保存到项目”", "ok");
+  });
+
+  buildTabs();
+  KEYS.forEach(function (g) { images[g] = new Image(); images[g].src = GROUPS[g].image; });
+  switchGroup("1");
+  initPersistence();
+})();
+</script>
+</body>
+</html>
