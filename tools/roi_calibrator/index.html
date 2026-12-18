@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="icon" href="data:,">
-<title>轨道 ROI 标定工具</title>
+<title>样本 ROI 标定 · 轨道滞留物检测</title>
 <style>
   :root { color-scheme: dark; --bg:#0f1115; --panel:#161a21; --line:#2a3140; --text:#e8eaed; --muted:#9aa4b2; --accent:#4da3ff; --ok:#6fbf8f; --warn:#ffd34d; --err:#ff6b6b; }
   * { box-sizing: border-box; }
@@ -13,6 +13,8 @@
   header { height:58px; display:flex; align-items:center; justify-content:space-between; gap:16px; padding:0 18px; border-bottom:1px solid var(--line); background:#12151b; }
   header h1 { font-size:15px; font-weight:600; margin:0; letter-spacing:.3px; }
   header .sub { color:var(--muted); font-size:12px; display:flex; align-items:center; gap:8px; }
+  header .sub a { color:#9fb3c8; text-decoration:none; border:1px solid var(--line); padding:4px 8px; border-radius:6px; }
+  header .sub a:hover { border-color:#4a5568; color:#fff; }
   .mode { display:inline-block; padding:2px 8px; border-radius:999px; background:#253044; color:#9fb3c8; font-size:11px; }
   .mode.online { background:#153a2a; color:var(--ok); }
   .mode.offline { background:#3a2a15; color:var(--warn); }
@@ -62,8 +64,8 @@
 </head>
 <body>
 <header>
-  <h1>轨道 ROI 标定工具</h1>
-  <div class="sub"><span id="mode" class="mode">连接中…</span><span>拖动 4 个角点；改动自动保存到项目</span></div>
+  <h1>样本 ROI 标定</h1>
+  <div class="sub"><span id="mode" class="mode">连接中…</span><span>基于样本图标定；与现场共用每组 ROI，保存后现场同步生效</span><a href="field.html#/samples">← 返回样本测试</a></div>
 </header>
 
 <div class="main">
@@ -82,8 +84,8 @@
 
     <div class="group-title"><b id="gTitle">G1</b><span id="gRef"></span></div>
     <p class="hint">
-      P1 左下、P2 右下、P3 右上、P4 左上。拖动圆点调整；滚轮缩放，按住中键平移；
-      选中后可用方向键微调（Shift 加速）。红色区域就是检测 ROI。
+      P1 左下、P2 右下、P3 右上、P4 左上。拖圆点改单点；拖单条边平移这条线；拖内部平移整条 ROI；
+      滚轮缩放，中键平移画面；选中后方向键微调（Shift 加速）。红色区域就是检测 ROI。
     </p>
 
     <div class="rows" id="rows"></div>
@@ -99,6 +101,7 @@
       <button id="resetOne">重置本组</button>
       <button id="resetAll">全部重置</button>
       <button id="fullFrame" class="wide">扩到整幅画面</button>
+      <button id="copyField" class="wide">复制现场 ROI（工程设置标定结果）</button>
     </div>
 
     <div class="status" id="status"></div>
@@ -266,6 +269,16 @@
     ctx.lineWidth = Math.max(1.2, 3 * inv);
     ctx.stroke();
 
+    if (hoverEdge >= 0) {
+      var ha = pts[hoverEdge], hb = pts[(hoverEdge + 1) % 4];
+      ctx.beginPath();
+      ctx.moveTo(ha[0], ha[1]);
+      ctx.lineTo(hb[0], hb[1]);
+      ctx.strokeStyle = "rgba(255,255,255,.92)";
+      ctx.lineWidth = Math.max(2, 5 * inv);
+      ctx.stroke();
+    }
+
     var font = Math.max(6, 14 * inv);
     var radius = Math.max(3, 7 * inv);
     ctx.font = "600 " + font + "px Consolas, monospace";
@@ -347,6 +360,13 @@
     current = g;
     dragIndex = -1;
     selected = -1;
+    dragWhole = false;
+    edgeDrag = false;
+    edgeIndex = -1;
+    edgeStart = null;
+    edgePoints = null;
+    edgeMoved = false;
+    hoverEdge = -1;
     loadImage(g, function () { fitZoom(); updateReadout(); });
     updateReadout();
   }
@@ -367,17 +387,29 @@
   }
 
   var panning = false, panX = 0, panY = 0, panLeft = 0, panTop = 0;
+  var dragWhole = false, wholeStart = null, wholePoints = null, wholeMoved = false;
+  var edgeDrag = false, edgeIndex = -1, edgeStart = null, edgePoints = null, edgeMoved = false;
+  var hoverEdge = -1;
 
-  cv.addEventListener("pointerdown", function (e) {
-    if (e.button === 1) {
-      panning = true;
-      panX = e.clientX; panY = e.clientY;
-      panLeft = stageEl.scrollLeft; panTop = stageEl.scrollTop;
-      try { cv.setPointerCapture(e.pointerId); } catch (err) {}
-      e.preventDefault();
-      return;
+  function pointInPolygon(x, y, pts) {
+    var inside = false;
+    for (var i = 0, j = 3; i < 4; j = i++) {
+      var xi = pts[i][0], yi = pts[i][1], xj = pts[j][0], yj = pts[j][1];
+      if (((yi > y) !== (yj > y)) && (x < (xj - xi) * (y - yi) / (yj - yi) + xi)) inside = !inside;
     }
-    var p = toCanvas(e);
+    return inside;
+  }
+
+  function distToSegment(px, py, x1, y1, x2, y2) {
+    var dx = x2 - x1, dy = y2 - y1;
+    var len2 = dx * dx + dy * dy;
+    if (!len2) return Math.hypot(px - x1, py - y1);
+    var t = ((px - x1) * dx + (py - y1) * dy) / len2;
+    t = Math.max(0, Math.min(1, t));
+    return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
+  }
+
+  function hitTest(p) {
     var pts = state[current];
     var threshold = Math.max(3, 14 * p[2]);
     var best = -1, bestD = Infinity;
@@ -387,15 +419,70 @@
       var d = Math.hypot(dx, dy);
       if (d < bestD) { bestD = d; best = i; }
     }
-    if (bestD <= threshold) {
+    if (bestD <= threshold) return { corner: best, edge: -1, inside: true };
+
+    var edgeThreshold = Math.max(3, 12 * p[2]);
+    for (var k = 0; k < 4; k++) {
+      var a = pts[k], b = pts[(k + 1) % 4];
+      if (distToSegment(p[0], p[1], a[0] * cv.width, a[1] * cv.height,
+                        b[0] * cv.width, b[1] * cv.height) <= edgeThreshold) {
+        return { corner: -1, edge: k, inside: true };
+      }
+    }
+    if (pointInPolygon(p[0] / cv.width, p[1] / cv.height, pts)) return { corner: -1, edge: -1, inside: true };
+    return { corner: -1, edge: -1, inside: false };
+  }
+
+  cv.addEventListener("pointerdown", function (e) {
+    if (e.button === 1) {
+      panning = true;
+      panX = e.clientX; panY = e.clientY;
+      panLeft = stageEl.scrollLeft; panTop = stageEl.scrollTop;
+      cv.style.cursor = "grabbing";
+      try { cv.setPointerCapture(e.pointerId); } catch (err) {}
+      e.preventDefault();
+      return;
+    }
+    var p = toCanvas(e);
+    var hit = hitTest(p);
+    if (hit.corner >= 0) {
       pushHistory();
-      dragIndex = best;
-      selected = best;
+      dragIndex = hit.corner;
+      selected = hit.corner;
+      hoverEdge = -1;
+      cv.style.cursor = "crosshair";
+      try { cv.setPointerCapture(e.pointerId); } catch (err) {}
+      e.preventDefault();
+      draw();
+    } else if (hit.edge >= 0) {
+      pushHistory();
+      edgeDrag = true;
+      edgeMoved = false;
+      edgeIndex = hit.edge;
+      edgeStart = [p[0] / cv.width, p[1] / cv.height];
+      edgePoints = state[current].map(function (q) { return [q[0], q[1]]; });
+      selected = -1;
+      hoverEdge = edgeIndex;
+      cv.style.cursor = "grabbing";
+      try { cv.setPointerCapture(e.pointerId); } catch (err) {}
+      e.preventDefault();
+      draw();
+    } else if (hit.inside) {
+      pushHistory();
+      dragWhole = true;
+      wholeMoved = false;
+      wholeStart = [p[0] / cv.width, p[1] / cv.height];
+      wholePoints = state[current].map(function (q) { return [q[0], q[1]]; });
+      selected = -1;
+      hoverEdge = -1;
+      cv.style.cursor = "move";
       try { cv.setPointerCapture(e.pointerId); } catch (err) {}
       e.preventDefault();
       draw();
     } else {
       selected = -1;
+      hoverEdge = -1;
+      cv.style.cursor = "crosshair";
       draw();
     }
   });
@@ -406,29 +493,112 @@
       stageEl.scrollTop = panTop - (e.clientY - panY);
       return;
     }
-    if (dragIndex < 0) return;
-    var p = toCanvas(e);
-    var x = Math.min(0.999, Math.max(0.001, p[0] / cv.width));
-    var y = Math.min(0.999, Math.max(0.001, p[1] / cv.height));
-    state[current][dragIndex] = [x, y];
-    dirty = true;
-    draw(); updateReadout(); saveState();
+    if (edgeDrag) {
+      var pe = toCanvas(e);
+      var dx = pe[0] / cv.width - edgeStart[0];
+      var dy = pe[1] / cv.height - edgeStart[1];
+      var i1 = edgeIndex, i2 = (edgeIndex + 1) % 4;
+      var a = edgePoints[i1], b = edgePoints[i2];
+      var minX = Math.min(a[0], b[0]), maxX = Math.max(a[0], b[0]);
+      var minY = Math.min(a[1], b[1]), maxY = Math.max(a[1], b[1]);
+      dx = Math.max(0.001 - minX, Math.min(0.999 - maxX, dx));
+      dy = Math.max(0.001 - minY, Math.min(0.999 - maxY, dy));
+      state[current][i1] = [a[0] + dx, a[1] + dy];
+      state[current][i2] = [b[0] + dx, b[1] + dy];
+      if (Math.abs(dx) > 1e-6 || Math.abs(dy) > 1e-6) {
+        edgeMoved = true;
+        dirty = true;
+        draw(); updateReadout(); saveState();
+      }
+      return;
+    }
+    if (dragWhole) {
+      var pw = toCanvas(e);
+      var dx = pw[0] / cv.width - wholeStart[0];
+      var dy = pw[1] / cv.height - wholeStart[1];
+      var minX = 1, maxX = 0, minY = 1, maxY = 0;
+      wholePoints.forEach(function (q) {
+        minX = Math.min(minX, q[0]); maxX = Math.max(maxX, q[0]);
+        minY = Math.min(minY, q[1]); maxY = Math.max(maxY, q[1]);
+      });
+      dx = Math.max(0.001 - minX, Math.min(0.999 - maxX, dx));
+      dy = Math.max(0.001 - minY, Math.min(0.999 - maxY, dy));
+      state[current] = wholePoints.map(function (q) { return [q[0] + dx, q[1] + dy]; });
+      if (Math.abs(dx) > 1e-6 || Math.abs(dy) > 1e-6) {
+        wholeMoved = true;
+        dirty = true;
+        draw(); updateReadout(); saveState();
+      }
+      return;
+    }
+    if (dragIndex >= 0) {
+      var p = toCanvas(e);
+      var x = Math.min(0.999, Math.max(0.001, p[0] / cv.width));
+      var y = Math.min(0.999, Math.max(0.001, p[1] / cv.height));
+      state[current][dragIndex] = [x, y];
+      dirty = true;
+      draw(); updateReadout(); saveState();
+      return;
+    }
+    var hover = hitTest(toCanvas(e));
+    if (hover.edge !== hoverEdge) {
+      hoverEdge = hover.edge;
+      draw();
+    }
+    cv.style.cursor = hover.corner >= 0 ? "crosshair" : (hover.edge >= 0 ? "grab" : (hover.inside ? "move" : "crosshair"));
   });
 
   function endDrag(e) {
     if (panning) {
       panning = false;
+      cv.style.cursor = "crosshair";
       try { cv.releasePointerCapture(e.pointerId); } catch (err) {}
+      return;
+    }
+    if (edgeDrag) {
+      edgeDrag = false;
+      try { cv.releasePointerCapture(e.pointerId); } catch (err) {}
+      if (edgeMoved) {
+        scheduleSave();
+        setStatus("已平移一条边", "ok");
+      }
+      edgeIndex = -1;
+      edgeStart = null;
+      edgePoints = null;
+      edgeMoved = false;
+      hoverEdge = -1;
+      cv.style.cursor = "crosshair";
+      draw();
+      return;
+    }
+    if (dragWhole) {
+      dragWhole = false;
+      try { cv.releasePointerCapture(e.pointerId); } catch (err) {}
+      if (wholeMoved) {
+        scheduleSave();
+        setStatus("已平移 ROI", "ok");
+      }
+      wholeStart = null;
+      wholePoints = null;
+      wholeMoved = false;
+      cv.style.cursor = "crosshair";
       return;
     }
     if (dragIndex >= 0) {
       dragIndex = -1;
+      cv.style.cursor = "crosshair";
       try { cv.releasePointerCapture(e.pointerId); } catch (err) {}
       scheduleSave();
     }
   }
   cv.addEventListener("pointerup", endDrag);
   cv.addEventListener("pointercancel", endDrag);
+  cv.addEventListener("pointerleave", function () {
+    if (!panning && !dragWhole && !edgeDrag && dragIndex < 0) {
+      cv.style.cursor = "crosshair";
+      if (hoverEdge !== -1) { hoverEdge = -1; draw(); }
+    }
+  });
 
   function snapshot() { return JSON.stringify(state); }
 
@@ -490,7 +660,9 @@
         roi: s,
         points: pts.map(function (p) { return [+p[0].toFixed(6), +p[1].toFixed(6)]; }),
         points_px: W ? pts.map(function (p) { return [Math.round(p[0] * W), Math.round(p[1] * H)]; }) : [],
-        image_size: W ? [W, H] : []
+        image_size: W ? [W, H] : [],
+        calibrated_by: "sample",
+        calibrated_at: new Date().toISOString()
       };
     });
     return { tool: "roi_calibrator", version: 1, generated_at: new Date().toISOString(), roi_map: roi_map, groups: groups };
@@ -588,6 +760,40 @@
     saveTimer = setTimeout(function () { saveToProject(false); }, 700);
   }
 
+  function copyFieldRoi() {
+    if (!serverMode) { setStatus("离线模式无法读取项目 ROI", "err"); return; }
+    setStatus("正在读取现场 ROI…");
+    fetch("/api/roi", { cache: "no-store" }).then(function (r) {
+      if (!r.ok) throw new Error("HTTP " + r.status);
+      return r.json();
+    }).then(function (obj) {
+      var map = (obj && obj.roi_map) || {};
+      var meta = (obj && obj.groups) || {};
+      var count = 0;
+      KEYS.forEach(function (g) {
+        if (!map[g]) return;
+        if (((meta[g] || {}).calibrated_by) !== "engineering") return;
+        var vals = String(map[g]).split(",").map(Number);
+        if (vals.length !== 8 || vals.some(isNaN)) return;
+        state[g] = [
+          [vals[0], vals[1]], [vals[2], vals[3]],
+          [vals[4], vals[5]], [vals[6], vals[7]]
+        ];
+        count++;
+      });
+      if (!count) {
+        setStatus("项目里还没有现场标定的 ROI，请先到工程设置标定", "warn");
+        return;
+      }
+      saveState();
+      draw();
+      updateReadout();
+      saveToProject(true);
+    }).catch(function (e) {
+      setStatus("复制现场 ROI 失败: " + e.message, "err");
+    });
+  }
+
   function initPersistence() {
     fetch("/api/health", { cache: "no-store" }).then(function (r) {
       if (!r.ok) throw new Error("HTTP " + r.status);
@@ -610,6 +816,7 @@
 
   document.getElementById("saveProject").addEventListener("click", function () { saveToProject(true); });
   document.getElementById("loadProject").addEventListener("click", function () { loadFromProject(true).catch(function () {}); });
+  document.getElementById("copyField").addEventListener("click", copyFieldRoi);
   document.getElementById("undo").addEventListener("click", undo);
 
   document.getElementById("resetOne").addEventListener("click", function () {

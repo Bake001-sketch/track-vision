@@ -8,3 +8,8 @@ Thumbs.db
 outputs/
 .trae/
 tools/roi_calibrator/*.bak
+tools/roi_calibrator/detect_params.json
+dist/
+build/
+*.spec
+server.json

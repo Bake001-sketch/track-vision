@@ -1,0 +1,40 @@
+{
+  "groups": [
+    {
+      "id": "1",
+      "name": "1号轨道",
+      "enabled": true
+    },
+    {
+      "id": "2",
+      "name": "2号轨道",
+      "enabled": false
+    },
+    {
+      "id": "3",
+      "name": "3号轨道",
+      "enabled": false
+    },
+    {
+      "id": "4",
+      "name": "4号轨道",
+      "enabled": false
+    },
+    {
+      "id": "5",
+      "name": "5号轨道",
+      "enabled": false
+    },
+    {
+      "id": "6",
+      "name": "6号轨道",
+      "enabled": false
+    },
+    {
+      "id": "7",
+      "name": "7号轨道",
+      "enabled": false
+    }
+  ],
+  "saved_at": "2026-12-04T13:29:49+08:00"
+}

@@ -1,0 +1,381 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>轨道滞留物检测 · 现场操作台</title>
+<link rel="stylesheet" href="field.css?v=9">
+</head>
+<body>
+<header>
+  <h1>轨道滞留物检测</h1>
+  <nav class="mainnav">
+    <a href="#/console" data-nav="console">操作台</a>
+    <a href="#/samples" data-nav="samples">样本测试</a>
+    <a href="#/history" data-nav="history">历史记录</a>
+    <a href="#/engineering" data-nav="engineering">工程设置</a>
+  </nav>
+  <div class="conn"><span class="dot" id="connDot"></span><span id="connText">连接中…</span></div>
+</header>
+
+<main>
+  <!-- ================= 操作台 ================= -->
+  <section id="view-console">
+    <div class="console-grid">
+      <div class="stage">
+        <div class="card">
+          <div class="state-banner idle" id="stateBanner">
+            <span class="state-dot"></span>
+            <div>
+              <div class="state-title" id="stateTitle">待机中</div>
+              <div class="state-sub" id="stateSub">点击“开始任务”，系统会自动拍摄空轨参照。</div>
+            </div>
+          </div>
+          <div style="margin-top:12px;">
+            <div class="readiness" id="consoleReadiness">
+              <span class="chip" id="readyCam">相机 --</span>
+              <span class="chip" id="readyRoi">ROI --</span>
+              <a class="chip-link" id="readyGo" href="#/engineering" hidden>去工程设置 →</a>
+            </div>
+          </div>
+          <div class="preview-wrap" style="margin-top:12px;">
+            <img id="consolePreview" alt="相机画面">
+            <canvas id="consoleOverlay" class="preview-overlay"></canvas>
+            <div class="hint" id="consoleHint">相机画面加载中…</div>
+          </div>
+          <div style="margin-top:12px;">
+            <button class="primary-btn" id="btnPrimary">开始任务<small id="btnPrimarySub">自动拍摄空轨参照</small></button>
+            <button class="secondary-btn" id="btnSecondary" hidden>取消</button>
+          </div>
+          <div class="shot-strip" id="consoleShots" hidden></div>
+        </div>
+      </div>
+
+      <aside>
+        <div class="card">
+          <h3>当前任务</h3>
+          <div class="task-grid">
+            <b>任务号</b><span id="tId">未开始</span>
+            <b>状态</b><span id="tPhase">待机</span>
+            <b>帧数</b><span id="tFrames">0</span>
+            <b>来源</b><span id="tSource">--</span>
+            <b>开始</b><span id="tCreated">--</span>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3>检测结果</h3>
+          <div id="consoleResult">
+            <div class="empty">尚未检测。完成出药后点击“出药完成”，这里会显示残留判定。</div>
+          </div>
+        </div>
+      </aside>
+    </div>
+  </section>
+
+  <!-- ================= 样本测试 ================= -->
+  <section id="view-samples" hidden>
+    <div class="eng-grid">
+      <div class="card">
+        <h3>上传样本</h3>
+        <div class="sample-roi-bar">
+          <div>
+            <b>样本 ROI</b>
+            <span class="muted" id="sampleRoiHint">默认沿用工程 ROI，可只为本次调整</span>
+          </div>
+        </div>
+        <p class="muted" style="margin:0 0 12px;">上传空轨参照图后，可先在下方“样本 ROI 设置”按这张参照图调整 ROI（只作用于本次样本），再检测待检图。结果只保存到 `outputs/sample_tests/`，不会混入现场任务历史。</p>
+        <div class="upload-grid">
+          <div class="upload-box">
+            <div class="ub-title">空轨参照图（1 张）</div>
+            <input type="file" id="sampleRef" accept="image/*">
+            <div class="muted" id="sampleRefInfo" style="margin-top:8px;">未选择</div>
+            <img id="sampleRefThumb" class="up-thumb" alt="" hidden>
+          </div>
+          <div class="upload-box">
+            <div class="ub-title">待检图（1–10 张，可多选）</div>
+            <input type="file" id="sampleCurs" accept="image/*" multiple>
+            <div class="muted" id="sampleCurInfo" style="margin-top:8px;">未选择</div>
+            <div class="thumb-grid" id="sampleCurThumbs"></div>
+          </div>
+        </div>
+        <div class="params" style="margin-top:14px;">
+          <label>极性
+            <select id="samplePolarity">
+              <option value="dark" selected>dark（深色目标）</option>
+              <option value="bright">bright（亮色目标）</option>
+              <option value="both">both（双向）</option>
+            </select>
+          </label>
+          <label>确认帧数 <input type="number" id="sampleHits" value="1" min="1" max="9"></label>
+        </div>
+        <details class="adv-params" id="sampleAdvParams">
+          <summary>高级算法参数 <span class="muted">（默认沿用工程参数，修改仅用于本次）</span></summary>
+          <div class="params">
+            <label>多尺度(px) <input type="text" id="sampleScales" value="8,16,32,64" size="12"></label>
+            <label>自动阈值 k <input type="number" id="sampleAutoK" value="8" min="1" max="30" step="0.5"></label>
+            <label>阈值下限 <input type="number" id="sampleAutoFloor" value="2" min="0" max="100" step="0.5"></label>
+            <label>最小面积 <input type="number" id="sampleMinArea" value="100" min="10" max="50000" step="10"></label>
+            <label>形态学核 <input type="number" id="sampleMorph" value="5" min="3" max="31" step="2"></label>
+            <label>最大面积占比 <input type="number" id="sampleMaxArea" value="0.2" min="0.01" max="1" step="0.05"></label>
+            <label>聚类半径 <input type="number" id="sampleMatchRadius" value="40" min="1" max="500" step="5"></label>
+            <label>大面积通道 k <input type="number" id="sampleAbsK" value="6" min="1" max="30" step="0.5"></label>
+            <label>大面积通道下限 <input type="number" id="sampleAbsFloor" value="40" min="0" max="120" step="5"></label>
+          </div>
+          <div class="muted" id="sampleParamsStatus" style="margin-top:8px;">默认沿用工程参数，修改仅用于本次检测</div>
+        </details>
+        <p class="muted" style="margin:8px 0 12px;">默认沿用工程 ROI；在下方调整后只作用于本次样本。勾选“本次使用默认 ROI”可临时跳过。确认帧数 1 表示单帧命中即报警。</p>
+        <button class="primary-btn" id="sampleRun" disabled>开始检测<small>上传完成后点击</small></button>
+        <div class="muted" id="sampleStatus" style="margin-top:10px;"></div>
+      </div>
+
+      <aside>
+        <div class="card">
+          <h3>检测结果</h3>
+          <div id="sampleResult"><div class="empty">上传图像并点击“开始检测”。</div></div>
+        </div>
+      </aside>
+    </div>
+
+    <div class="card" style="margin-top:14px;">
+      <h3>样本 ROI 设置 <span class="muted" id="sampleRoiHint2">默认沿用工程 ROI</span></h3>
+      <p class="muted" style="margin:0 0 10px;">拖动四个角点覆盖轨道面；这里的 ROI 只作用于本次样本，不修改工程设置。</p>
+      <div class="roi-stage">
+        <canvas id="sampleRoiCanvas" width="640" height="360"></canvas>
+        <div class="roi-empty" id="sampleRoiEmpty">先在上方选择空轨参照图</div>
+      </div>
+      <div class="params" style="margin-top:10px;">
+        <button id="sampleRoiSave" disabled>应用到本次</button>
+        <button id="sampleRoiReset">恢复工程 ROI</button>
+        <button id="sampleRoiDefault">填入算法默认</button>
+        <label class="chk"><input type="checkbox" id="sampleRoiUseDefault"> 本次使用默认 ROI</label>
+        <span class="muted" id="sampleRoiStatus">先上传空轨参照图</span>
+      </div>
+    </div>
+
+    <div class="card" style="margin-top:14px;">
+      <div class="filters" style="align-items:center;">
+        <h3 style="margin:0 10px 0 0;">样本记录 <span class="muted" id="sampleTotal"></span></h3>
+        <select id="sfltResult">
+          <option value="">全部结果</option>
+          <option value="alarm">有残留</option>
+          <option value="normal">正常</option>
+        </select>
+        <button id="sampleRefresh">刷新</button>
+      </div>
+      <div style="overflow-x:auto;">
+        <table class="stable">
+          <thead><tr>
+            <th>缩略图</th><th>时间</th><th>样本 ID</th><th>帧数</th><th>结论</th><th>确认</th><th>上传</th><th>耗时</th><th>操作</th>
+          </tr></thead>
+          <tbody id="sampleRows"></tbody>
+        </table>
+      </div>
+      <div class="pager">
+        <span class="muted" id="samplePageInfo">--</span>
+        <button id="samplePrev">上一页</button>
+        <button id="sampleNext">下一页</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= 历史列表 ================= -->
+  <section id="view-history" hidden>
+    <div class="stats">
+      <div class="stat"><div class="k">任务总数</div><div class="v" id="statTotal">0</div></div>
+      <div class="stat ok"><div class="k">正常</div><div class="v" id="statNormal">0</div></div>
+      <div class="stat alarm"><div class="k">有残留</div><div class="v" id="statAlarm">0</div></div>
+      <div class="stat"><div class="k">报警率</div><div class="v" id="statRate">0%</div></div>
+    </div>
+
+    <div class="card">
+      <div class="filters">
+        <label>起始日期<input type="date" id="fFrom"></label>
+        <label>结束日期<input type="date" id="fTo"></label>
+        <label>结果
+          <select id="fResult">
+            <option value="">全部</option>
+            <option value="normal">正常</option>
+            <option value="alarm">有残留</option>
+          </select>
+        </label>
+        <button class="primary" id="btnFilter">查询</button>
+        <button id="btnReset">重置</button>
+        <button id="btnExport">导出 CSV</button>
+      </div>
+      <div class="hlist" id="historyList"></div>
+      <div class="pager">
+        <span id="pageInfo">--</span>
+        <button id="btnPrev">上一页</button>
+        <button id="btnNext">下一页</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= 历史详情 ================= -->
+  <section id="view-detail" hidden>
+    <div class="detail-head">
+      <div>
+        <a class="back" id="detailBack" href="#/history">← 返回历史列表</a>
+        <div class="detail-title" id="detailTitle">任务详情</div>
+      </div>
+      <div id="detailMeta" class="muted"></div>
+    </div>
+    <div id="detailBody"></div>
+  </section>
+
+  <!-- ================= 工程设置 ================= -->
+  <section id="view-engineering" hidden>
+    <div class="eng-grid">
+      <div class="eng-main">
+        <div class="card step-card" id="engStepCamera">
+          <div class="step-head">
+            <span class="step-no">01</span>
+            <div class="step-copy">
+              <h3>相机固定与画面检查</h3>
+              <p class="muted">把相机固定在支架上，确认轨道完整、画面稳定；再进入下一步标定 ROI。</p>
+            </div>
+            <span class="step-badge" id="stepCamBadge">--</span>
+          </div>
+          <div class="preview-wrap" id="engPreviewWrap">
+            <img id="engPreview" alt="相机画面">
+            <canvas id="engOverlay"></canvas>
+            <div class="frame-badge" id="engFrameBadge">--</div>
+            <div class="hint" id="engHint">相机画面加载中…</div>
+          </div>
+          <div class="toolbar">
+            <button data-mode="virtual" class="active" id="engModeVirtual">虚拟相机</button>
+            <button data-mode="webcam" id="engModeWebcam">本机摄像头</button>
+            <label class="chk" style="margin-left:6px;">编号
+              <input type="number" id="engCamIndex" min="0" max="8" value="0"
+                     style="width:54px;background:#0e1218;color:var(--text);border:1px solid var(--line);border-radius:6px;padding:4px 6px;">
+            </label>
+            <button id="engReconnect">重连</button>
+            <label class="chk"><input type="checkbox" id="engGrid"> 辅助网格</label>
+            <span class="cam-state" id="engCamState"></span>
+          </div>
+          <div class="cam-info" id="engCamInfo">等待相机状态…</div>
+          <div class="muted" id="engModeHint" style="margin-top:6px;">虚拟相机：回放 视觉识别/ 下的样例图</div>
+          <div class="frame-row" id="engFrameRow">
+            <button id="engPrev">上一帧</button>
+            <input type="range" id="engSlider" min="0" max="0" value="0">
+            <button id="engNext">下一帧</button>
+            <label class="chk"><input type="checkbox" id="engAuto"> 自动播放</label>
+          </div>
+          <div class="muted" id="engFrameLabel" style="margin-top:6px;">--</div>
+        </div>
+
+        <div class="card step-card" id="engStepRoi">
+          <div class="step-head">
+            <span class="step-no">02</span>
+            <div class="step-copy">
+              <h3>ROI 区域标定</h3>
+              <p class="muted">ROI 是算法实际检查的轨道面。抓取当前画面后，拖动角点、边线或整体覆盖轨道面，保存后立即生效。</p>
+            </div>
+            <span class="step-badge" id="stepRoiBadge">--</span>
+          </div>
+          <div class="roi-editor">
+            <div class="roi-stage" id="roiStage">
+              <canvas id="roiCanvas"></canvas>
+              <div class="roi-empty" id="roiEmpty">点击“抓取当前画面”开始标定</div>
+            </div>
+            <div class="roi-side">
+              <div class="roi-values" id="roiValues">P1–P4 尚未加载</div>
+              <div class="roi-actions">
+                <button id="roiFreeze" class="primary">抓取当前画面</button>
+                <button id="roiUndo">撤销</button>
+                <button id="roiFull">扩到整幅</button>
+                <button id="roiSave">保存 ROI</button>
+              </div>
+              <label class="chk"><input type="checkbox" id="roiGrid" checked> 显示坐标网格</label>
+              <div class="muted" id="roiStatus">尚未抓取画面</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="card step-card" id="engStepParams">
+          <div class="step-head">
+            <span class="step-no">03</span>
+            <div class="step-copy">
+              <h3>检测参数</h3>
+              <p class="muted">操作台开始任务和出药完成时都会使用这里的参数。</p>
+            </div>
+          </div>
+          <div class="params">
+            <label>极性
+              <select id="engPolarity">
+                <option value="dark" selected>dark（深色目标）</option>
+                <option value="bright">bright（亮色目标）</option>
+                <option value="both">both（双向）</option>
+              </select>
+            </label>
+            <label>确认帧数 <input type="number" id="engHits" value="2" min="1" max="9"></label>
+            <label>连拍帧数 <input type="number" id="engBurst" value="3" min="1" max="9"></label>
+            <label>间隔(秒) <input type="number" id="engInterval" value="0.2" min="0" max="2" step="0.1"></label>
+          </div>
+          <details class="adv-params" id="engAdvancedParams">
+            <summary>高级算法参数 <span class="muted">（改动立即保存，操作台与样本测试共用）</span></summary>
+            <div class="params">
+              <label>多尺度(px) <input type="text" id="engScales" value="8,16,32,64" size="12"></label>
+              <label>自动阈值 k <input type="number" id="engAutoK" value="8" min="1" max="30" step="0.5"></label>
+              <label>阈值下限 <input type="number" id="engAutoFloor" value="2" min="0" max="100" step="0.5"></label>
+              <label>最小面积 <input type="number" id="engMinArea" value="100" min="10" max="50000" step="10"></label>
+              <label>形态学核 <input type="number" id="engMorph" value="5" min="3" max="31" step="2"></label>
+              <label>最大面积占比 <input type="number" id="engMaxArea" value="0.2" min="0.01" max="1" step="0.05"></label>
+              <label>聚类半径 <input type="number" id="engMatchRadius" value="40" min="1" max="500" step="5"></label>
+              <label>大面积通道 k <input type="number" id="engAbsK" value="6" min="1" max="30" step="0.5"></label>
+              <label>大面积通道下限 <input type="number" id="engAbsFloor" value="40" min="0" max="120" step="5"></label>
+            </div>
+          </details>
+          <div class="muted" id="engParamsStatus" style="margin-top:8px;">参数会自动保存</div>
+        </div>
+
+        <details class="card step-card" id="engDebug">
+          <summary><span class="step-no">04</span> 手动调试与数据 <span class="muted">（现场一般不需要展开）</span></summary>
+          <div class="debug-body">
+            <div class="actions">
+              <button id="engNew">新建任务</button>
+              <button id="engRef">拍空轨</button>
+              <button id="engCur">拍待检帧</button>
+              <button id="engDetect" class="primary">开始检测</button>
+              <button id="engAutoRun" class="wide">一键模拟任务</button>
+            </div>
+            <div id="engResult" class="muted" style="margin-top:10px;">手动检测结果显示在这里。</div>
+            <h3 style="margin-top:14px;">日志</h3>
+            <div class="log" id="engLog">等待操作…</div>
+            <h3 style="margin-top:14px;">数据目录</h3>
+            <div class="muted" id="engDataDir" style="word-break:break-all;">--</div>
+            <div class="link-row"><a class="link" href="/api/history/export.csv">导出全部历史 CSV</a></div>
+          </div>
+        </details>
+      </div>
+
+      <aside>
+        <div class="card">
+          <h3>部署检查</h3>
+          <div class="check-list">
+            <div class="check-row"><span>相机</span><b id="chkCamera">--</b></div>
+            <div class="check-row"><span>采集画面</span><b id="chkFrame">--</b></div>
+            <div class="check-row"><span>ROI</span><b id="chkRoi">--</b></div>
+          </div>
+          <div class="roi-mini" id="engRoiList"></div>
+          <div class="muted" id="engRoiSaved" style="margin-top:8px;">--</div>
+        </div>
+        <div class="card">
+          <h3>操作顺序</h3>
+          <ol class="steps-hint">
+            <li>固定相机，确认画面稳定、轨道完整。</li>
+            <li>抓取当前画面（虚拟/本机都可）。</li>
+            <li>拖动角点、边线或整体覆盖轨道面并保存。</li>
+            <li>回到操作台开始任务。</li>
+          </ol>
+        </div>
+      </aside>
+    </div>
+  </section>
+</main>
+
+<script src="field.js?v=9"></script>
+</body>
+</html>
