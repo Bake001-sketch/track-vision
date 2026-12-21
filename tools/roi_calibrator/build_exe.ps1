@@ -53,6 +53,12 @@ try {
         Write-Host "已恢复应用数据：$appData"
     }
 
+    # 使用说明放在 exe 同级，方便现场直接打开
+    $guide = Join-Path $here "使用说明.txt"
+    if (Test-Path $guide) {
+        Copy-Item $guide (Join-Path $appDir "使用说明.txt") -Force
+    }
+
     Write-Host ""
     Write-Host "打包完成：$appDir\RailResidualTool.exe"
     Write-Host "双击即可运行；数据目录：$appData"
